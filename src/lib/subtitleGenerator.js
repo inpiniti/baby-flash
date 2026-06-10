@@ -1,0 +1,124 @@
+/**
+ * 목소리가 없는 무음 영상의 프레임 정보나 상황 설명을 분석하여,
+ * 화면 속 상황에 적절한 리액션/예능/감성형 10자 이내의 자막을 자동 생성합니다.
+ * 
+ * @param {string} videoFileName 영상 파일명 (날짜, 시각, 대략적인 컨텍스트 유추용)
+ * @param {number} motionScore 모션 분석 점수 (에너제틱 수준 판정용)
+ * @param {string} style 테마 스타일 ('fun': 예능 통통, 'emotional': 감성 브이로그, 'action': 효과음 위주)
+ * @returns {Promise<string>}
+ */
+async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
+  // 실제 Gemini API 키 획득 (프로젝트 환경 변수에서 인출)
+  const geminiApiKey = process.env.GEMINI_API_KEY || '';
+  
+  if (!geminiApiKey) {
+    // API 키가 존재하지 않을 때의 고품질 폴백 데이터셋 매핑 (모션 점수 및 난수 기반)
+    return getFallbackSubtitle(motionScore, style);
+  }
+
+  // Gemini API 호출을 위한 엔드포인트 세팅 (Vercel Proxy 또는 Google API 직접 연결)
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiApiKey}`;
+  
+  const prompt = `
+당신은 아기 성장 비디오(브이로그) 전문 영상 편집 감독이자 예능 자막 작가입니다.
+목소리가 나지 않고 아기가 혼자 노는 1초짜리 짧은 컷 영상 클립이 있습니다.
+
+[클립 정보]
+- 원본 파일명: "${videoFileName}"
+- 움직임 강도(모션 점수): ${motionScore} (점수가 높을수록 과격하고 활발한 움직임)
+- 요청된 자막 스타일: "${style === 'fun' ? '재치 있고 유쾌한 한국 예능 스타일' : style === 'emotional' ? '잔잔하고 따뜻한 감성 브이로그 스타일' : '생동감 넘치는 효과음(의성어/의태어) 위주 스타일'}"
+
+위 정보를 참고하여, 이 1초 컷에 딱 들어맞는 자막을 다음 규칙에 맞춰 작성해 주세요:
+1. **반드시 10자 이내**로 작성하십시오. (매우 핵심적인 문구)
+2. 완성된 자막 문장 한 줄만 답변해 주십시오. 다른 설명이나 큰따옴표는 절대 포함하지 마십시오.
+3. 예시:
+   - fun(예능): "어라라..?", "눈웃음 발사!", "아장아장 발걸음"
+   - emotional(감성): "너의 작은 하루", "따스한 햇살 아래", "사랑 가득한 미소"
+   - action(효과음): "우당탕탕!", "반짝반짝", "방긋방긋!"
+`;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 20 }
+      })
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (text) {
+        // 문장 부호 양끝 따옴표 제거 가공
+        return text.replace(/^["']|["']$/g, '');
+      }
+    }
+    
+    throw new Error('Gemini API Response Not OK');
+  } catch (err) {
+    console.warn('[subtitleGenerator] Gemini API error, using fallback:', err.message);
+    return getFallbackSubtitle(motionScore, style);
+  }
+}
+
+/**
+ * 로컬 폴백 자막 데이터셋 추출기
+ */
+function getFallbackSubtitle(motionScore, style) {
+  const dataset = {
+    fun: [
+      "뭐가 그리 신날까? 😄",
+      "심쿵 유발 미소 💖",
+      "눈빛으로 대화 중 👀",
+      "호기심 폭발! 🔍",
+      "오늘도 바쁜 하루 🏃‍♂️",
+      "세상 진지한 표정 🤔",
+      "나 잡아봐라~ 😝",
+      "특급 귀요미 등극 ✨",
+      "어라라..? 😮",
+      "장난끼 발동! 😈"
+    ],
+    emotional: [
+      "너의 모든 순간 🌸",
+      "따스한 눈길로 🌱",
+      "작은 손, 큰 기쁨 🙌",
+      "기억하고 싶은 오늘 📅",
+      "소중한 너의 기록 📝",
+      "조용히 쌓이는 추억 ☁️",
+      "언제나 사랑해 💕",
+      "천사 같은 미소 👼",
+      "평화로운 오후 ☀️",
+      "예쁜 꿈을 꾸듯 🌙"
+    ],
+    action: [
+      "우당탕탕! 💥",
+      "아장아장 👣",
+      "바동바동~ 👋",
+      "방긋방긋 😄",
+      "씰룩씰룩 엉덩이 🍑",
+      "쿵짝쿵짝! 🎶",
+      "반짝반짝 ✨",
+      "파닥파닥 👐",
+      "꽈당! 🤕",
+      "꺄르르~ 😆"
+    ]
+  };
+
+  const selectedList = dataset[style] || dataset.fun;
+  
+  // 모션 점수 크기에 따라 과격한 움직임(High Motion)은 꽈당, 우당탕탕, 장난끼 발동 등으로 유도 매핑
+  if (motionScore > 100000) {
+    if (style === 'action') return "번쩍번쩍! ⚡";
+    if (style === 'fun') return "비글미 폭발! 🔥";
+    return "활기찬 오늘 🌟";
+  }
+
+  const randomIndex = Math.floor(Math.random() * selectedList.length);
+  return selectedList[randomIndex];
+}
+
+module.exports = {
+  generateAutoSubtitle
+};
