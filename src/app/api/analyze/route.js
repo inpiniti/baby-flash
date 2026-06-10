@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { analyzeVideoMotion } from '../../../lib/motionAnalyzer';
+import { analyzeVideoMotion, extractThumbnail } from '../../../lib/motionAnalyzer';
 import { generateAutoSubtitle } from '../../../lib/subtitleGenerator';
 import path from 'path';
 import fs from 'fs';
@@ -32,11 +32,31 @@ export async function POST(req) {
       fs.writeFileSync(filePath, buffer);
 
       try {
-        // A. FFmpeg 모션 분석 실행
+        // A. FFmpeg 모션 분석 실행 (최적 시작 구간 탐지)
         const motionInfo = await analyzeVideoMotion(filePath, 1.0); // 1.0초 타겟 슬라이딩 윈도우
 
-        // B. Gemini API 상황 자막 추출 실행 (파일명과 모션 점수 결합)
-        const subtitle = await generateAutoSubtitle(file.name, motionInfo.motionScore, style);
+        // B. 썸네일(키프레임) 1장 저해상도 추출
+        const thumbFileName = `thumb_${Date.now()}_${idx}.jpg`;
+        const thumbPath = path.join(uploadDir, thumbFileName);
+        
+        // 하이라이트 구간의 중간 지점인 (startTime + 0.5)초 캡처
+        const capturedPath = await extractThumbnail(filePath, motionInfo.startTime + 0.5, thumbPath);
+        
+        let imageBase64 = '';
+        if (capturedPath && fs.existsSync(capturedPath)) {
+          const imageBuffer = fs.readFileSync(capturedPath);
+          imageBase64 = imageBuffer.toString('base64');
+          
+          // 임시 썸네일 파일 삭제 (서버 디스크 정리)
+          try {
+            fs.unlinkSync(capturedPath);
+          } catch (e) {
+            console.warn(`[analyze API] 임시 썸네일 삭제 실패:`, e.message);
+          }
+        }
+
+        // C. Gemini API 상황 자막 추출 실행 (텍스트 메타데이터 + 이미지 base64 결합)
+        const subtitle = await generateAutoSubtitle(file.name, motionInfo.motionScore, style, imageBase64);
 
         // 정적인 퍼블릭 브라우저 호환 웹 경로 변환
         const webUrl = `/tmp_uploads/${safeFileName}`;

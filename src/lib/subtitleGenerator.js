@@ -7,10 +7,11 @@
  * @param {string} style 테마 스타일 ('fun': 예능 통통, 'emotional': 감성 브이로그, 'action': 효과음 위주)
  * @returns {Promise<string>}
  */
-async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
+async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun', imageBase64 = '') {
   const prompt = `
 당신은 아기 성장 비디오(브이로그) 전문 영상 편집 감독이자 예능 자막 작가입니다.
 목소리가 나지 않고 아기가 혼자 노는 1초짜리 짧은 컷 영상 클립이 있습니다.
+${imageBase64 ? '함께 첨부한 스크린샷 이미지(아기 영상 클립의 한 장면)를 눈으로 직접 보고 상황을 파악해 주세요.' : ''}
 
 [클립 정보]
 - 원본 파일명: "${videoFileName}"
@@ -26,17 +27,29 @@ async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
    - action(효과음): "우당탕탕!", "반짝반짝", "방긋방긋!"
 `;
 
+  // 멀티모달 contents 바디 조립 (이미지 데이터가 있을 경우 인라인 주입)
+  const parts = [{ text: prompt }];
+  if (imageBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: 'image/jpeg',
+        data: imageBase64
+      }
+    });
+  }
+  const payloadContents = [{ parts }];
+
   // 1. bitcoin-simulation 프로젝트의 Gemini 프록시 API 호출 시도
   // 환경변수에 GEMINI_PROXY_URL이 정의되어 있으면 사용하고, 없으면 로컬 기본 포트(5173) 사용
   const proxyUrl = process.env.GEMINI_PROXY_URL || 'http://localhost:5173/api/gemini';
   
   try {
-    console.log(`[subtitleGenerator] Calling Gemini proxy: ${proxyUrl}`);
+    console.log(`[subtitleGenerator] Calling Gemini proxy (Vision: ${!!imageBase64}): ${proxyUrl}`);
     const response = await fetch(proxyUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }]
+        contents: payloadContents
       })
     });
 
@@ -52,7 +65,7 @@ async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
   } catch (proxyErr) {
     console.warn(`[subtitleGenerator] Gemini proxy call failed: ${proxyErr.message}. Falling back to direct API...`);
     
-    // 2. 프록시 실패 시 직접 Google Gemini API 호출 폴백
+    // 2. 프록시 실패 시 직접 Google Gemini API 호출 폴백 (Gemini 3.5 Flash)
     const geminiApiKey = process.env.GEMINI_API_KEY || '';
     if (geminiApiKey) {
       const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiApiKey}`;
@@ -61,7 +74,7 @@ async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            contents: payloadContents,
             generationConfig: { temperature: 0.7, maxOutputTokens: 20 }
           })
         });

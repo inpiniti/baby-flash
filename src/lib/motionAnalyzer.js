@@ -103,6 +103,39 @@ function analyzeVideoMotion(videoPath, targetDuration = 1.0) {
   });
 }
 
+/**
+ * 비디오의 특정 타임스탬프(초) 지점에서 1개의 저해상도 프레임(썸네일)을 추출하여 JPEG로 저장합니다.
+ * 용량과 대역폭 최소화를 위해 가로 480px로 스케일다운하고 압축률(q:v = 4)을 설정합니다 (약 30~50KB 내외).
+ * 
+ * @param {string} videoPath 비디오 파일 절대 경로
+ * @param {number} timestamp 추출할 시간 지점 (초)
+ * @param {string} outputPath 저장할 JPEG 이미지 경로
+ * @returns {Promise<string|null>} 성공 시 이미지 경로, 실패 시 null
+ */
+function extractThumbnail(videoPath, timestamp, outputPath) {
+  return new Promise((resolve) => {
+    if (!fs.existsSync(videoPath)) {
+      return resolve(null);
+    }
+
+    // FFmpeg 명령줄 구성
+    // -ss: 시작 지점 탐색
+    // -vframes 1: 1개 프레임만 추출
+    // -vf "scale=480:-1": 가로 480px 종횡비 고정 축소
+    // -q:v 4: 고품질/적정압축 (1-31 범위, 낮을수록 고화질)
+    const cmd = `ffmpeg -ss ${timestamp} -i "${videoPath}" -vframes 1 -q:v 4 -vf "scale=480:-1" "${outputPath}" -y`;
+
+    exec(cmd, (error) => {
+      if (error) {
+        console.error(`[motionAnalyzer] 썸네일 추출 실패 (시간: ${timestamp}s):`, error.message);
+        return resolve(null); // 실패 시 에러 대신 null을 반환하여 텍스트 자막으로 우아하게 폴백 처리되도록 함
+      }
+      resolve(outputPath);
+    });
+  });
+}
+
 module.exports = {
-  analyzeVideoMotion
+  analyzeVideoMotion,
+  extractThumbnail
 };
