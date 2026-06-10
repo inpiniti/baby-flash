@@ -8,17 +8,6 @@
  * @returns {Promise<string>}
  */
 async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
-  // 실제 Gemini API 키 획득 (프로젝트 환경 변수에서 인출)
-  const geminiApiKey = process.env.GEMINI_API_KEY || '';
-  
-  if (!geminiApiKey) {
-    // API 키가 존재하지 않을 때의 고품질 폴백 데이터셋 매핑 (모션 점수 및 난수 기반)
-    return getFallbackSubtitle(motionScore, style);
-  }
-
-  // Gemini API 호출을 위한 엔드포인트 세팅 (Vercel Proxy 또는 Google API 직접 연결)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiApiKey}`;
-  
   const prompt = `
 당신은 아기 성장 비디오(브이로그) 전문 영상 편집 감독이자 예능 자막 작가입니다.
 목소리가 나지 않고 아기가 혼자 노는 1초짜리 짧은 컷 영상 클립이 있습니다.
@@ -37,30 +26,63 @@ async function generateAutoSubtitle(videoFileName, motionScore, style = 'fun') {
    - action(효과음): "우당탕탕!", "반짝반짝", "방긋방긋!"
 `;
 
+  // 1. bitcoin-simulation 프로젝트의 Gemini 프록시 API 호출 시도
+  // 환경변수에 GEMINI_PROXY_URL이 정의되어 있으면 사용하고, 없으면 로컬 기본 포트(5173) 사용
+  const proxyUrl = process.env.GEMINI_PROXY_URL || 'http://localhost:5173/api/gemini';
+  
   try {
-    const response = await fetch(url, {
+    console.log(`[subtitleGenerator] Calling Gemini proxy: ${proxyUrl}`);
+    const response = await fetch(proxyUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.7, maxOutputTokens: 20 }
+        contents: [{ parts: [{ text: prompt }] }]
       })
     });
 
     if (response.ok) {
-      const data = await response.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (text) {
-        // 문장 부호 양끝 따옴표 제거 가공
-        return text.replace(/^["']|["']$/g, '');
+      const text = await response.text();
+      const cleanedText = text?.trim();
+      if (cleanedText) {
+        console.log(`[subtitleGenerator] Proxy generation success: "${cleanedText}"`);
+        return cleanedText.replace(/^["']|["']$/g, '');
       }
     }
+    throw new Error(`Proxy response not OK (Status: ${response.status})`);
+  } catch (proxyErr) {
+    console.warn(`[subtitleGenerator] Gemini proxy call failed: ${proxyErr.message}. Falling back to direct API...`);
     
-    throw new Error('Gemini API Response Not OK');
-  } catch (err) {
-    console.warn('[subtitleGenerator] Gemini API error, using fallback:', err.message);
-    return getFallbackSubtitle(motionScore, style);
+    // 2. 프록시 실패 시 직접 Google Gemini API 호출 폴백
+    const geminiApiKey = process.env.GEMINI_API_KEY || '';
+    if (geminiApiKey) {
+      const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiApiKey}`;
+      try {
+        const response = await fetch(directUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.7, maxOutputTokens: 20 }
+          })
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (text) {
+            console.log(`[subtitleGenerator] Direct generation success: "${text}"`);
+            return text.replace(/^["']|["']$/g, '');
+          }
+        }
+      } catch (directErr) {
+        console.error(`[subtitleGenerator] Direct API also failed:`, directErr.message);
+      }
+    }
   }
+
+  // 3. 모든 API 호출 실패 시 로컬 폴백 데이터셋 매핑
+  console.log('[subtitleGenerator] All API endpoints failed, using local offline dataset.');
+  return getFallbackSubtitle(motionScore, style);
 }
 
 /**
